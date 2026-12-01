@@ -1,0 +1,32 @@
+# Un nombre por línea. Editá esta lista con los alumnos del curso.
+# Las líneas que empiezan con # se ignoran.
+Agustina Acosta
+Bruno Álvarez
+Camila Benítez
+Diego Cabrera
+Elena Carrizo
+Facundo Córdoba
+Florencia Díaz
+Gonzalo Escobar
+Helena Figueroa
+Ignacio Giménez
+Josefina Herrera
+Kevin Juárez
+Lautaro Luna
+María López
+Mateo Medina
+Milagros Molina
+Nahuel Nieva
+Nicolás Orellana
+Paula Paredes
+Ramiro Paz
+Rocío Peralta
+Santiago Quiroga
+Sofía Ramírez
+Tomás Rojas
+Valentina Ruiz
+Vera Sosa
+Xavier Toledo
+Yamila Torres
+Zoe Vargas
+Zaira Vera
