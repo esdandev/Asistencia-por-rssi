@@ -1,182 +1,174 @@
-# Asistencia en el aula por presencia Wi-Fi con 3 ESP32-C3
+# Asistencia en el aula por presencia Wi-Fi
 
-Adaptación del TFI **“Localización en interiores mediante RSSI”** a un registro
-de asistencia:
+Sistema de registro de asistencia basado en la presencia del teléfono en una red
+Wi-Fi de 2.4 GHz. Tres anclas ESP32-C3 escuchan el tráfico normal del teléfono,
+miden el RSSI y el servidor decide si está **dentro del aula**, **dudoso** o
+**fuera**. El docente muestra un QR y cada alumno elige su nombre.
 
-1. El docente abre un panel y muestra un **QR**.
-2. Cada alumno escanea el QR, elige su nombre y acepta la asistencia.
-3. Tres **ESP32-C3 SuperMini** escuchan la señal Wi-Fi del teléfono y deciden si
-   está **dentro del aula**, **dudoso** o **fuera**.
-4. El panel del docente se actualiza en vivo.
-
-**No se usa trilateración.** Para la asistencia no hace falta una coordenada: cada
-ancla compara el RSSI mediano del teléfono contra un umbral calibrado y el
+No se usa trilateración: cada ancla compara el RSSI mediano contra un umbral y el
 servidor cuenta cuántas anclas lo detectan. Es más simple y más robusto que
 estimar una posición con RSSI ruidoso.
 
 ---
 
-## La decisión clave
+## Cómo funciona
+
+1. El docente abre el panel y proyecta el QR de la sesión.
+2. El alumno escanea el QR, elige su nombre y confirma la asistencia.
+3. Las tres anclas escuchan el Wi-Fi del teléfono y envían las muestras de RSSI
+   por UDP.
+4. El servidor aplica los umbrales, cuenta las anclas que detectan y actualiza el
+   panel en vivo por SSE.
 
 | Pregunta | Respuesta |
 |---|---|
 | ¿Quién emite? | El teléfono, con el tráfico normal de la página (latido cada 500 ms). |
 | ¿Quién mide? | Las 3 ESP32-C3, en modo promiscuo, leyendo el RSSI de las tramas Wi-Fi. |
-| ¿Qué decide? | Cuántas anclas superan su umbral: 0 → fuera, 1 → dudoso, 2 o 3 → dentro (con confirmación). |
-| ¿Dónde se calcula? | En la notebook, con Python; el panel se actualiza por SSE. |
-| ¿Qué red? | Hotspot **AULA** o **Wi-Fi del lugar** (2.4 GHz, sin aislamiento) |
-| ¿Tailscale? | Solo para que el docente vea el panel desde afuera. **No** va en el QR. |
+| ¿Qué decide? | Cuántas anclas superan su umbral: 0 → fuera, 1 → dudoso, 2 o 3 → dentro. |
+| ¿Dónde se calcula? | En el servidor, con Python; el panel se actualiza por SSE. |
+| ¿Qué red? | Un AP de 2.4 GHz, sin aislamiento de clientes. |
+| ¿Se usa trilateración? | No. Solo votación de presencia por umbrales. |
 
 ### Por qué no BLE
 
-El TFI original usaba 3 balizas BLE y un teléfono que las escuchaba. Para 30
-alumnos eso no escala: un navegador no puede emitir BLE ni escanear RSSI de forma
-continua. Por eso el enlace se invierte: las anclas escuchan el Wi-Fi del
-teléfono y el alumno solo abre una página.
+Un navegador móvil no puede emitir BLE ni escanear RSSI de forma continua, y no
+escala a decenas de teléfonos. Por eso el enlace se invierte: las anclas escuchan
+el Wi-Fi del teléfono y el alumno solo abre una página.
 
 ### Por qué no trilateración
 
-Con RSSI, la posición tiene errores de 2–5 m y puede “cruzar” una pared. Para
-decidir si alguien está en el aula, una **votación de presencia** con umbrales por
-ancla es más directa y fácil de explicar. La trilateración queda como antecedente
-teórico del TFI, no como parte del sistema.
+Con RSSI, una posición tiene errores de varios metros y puede cruzar paredes.
+Para decidir si alguien está en el aula, una votación con umbrales por ancla es
+más directa y fácil de explicar. No hace falta una coordenada.
 
-### Tailscale Funnel no va en el QR
+### QR y acceso remoto
 
-Funnel actúa como proxy y el servidor ve `127.0.0.1`: se pierde la IP/MAC del
-teléfono y no se puede verificar presencia. El QR apunta a la **IP del hotspot
-AULA** (`http://192.168.137.1:8080/a?t=...`). Los alumnos no necesitan Tailscale:
-están en el Wi-Fi del aula. Funnel queda para el panel del docente, con clave.
-
-### 5 alumnos con hotspot, 30–40 con AP
-
-Para la prueba alcanza el **hotspot de la notebook**, pero contá los clientes:
-las 3 anclas también se conectan. Con 5 teléfonos son 8 clientes, justo el límite
-habitual de Windows. Para **6 o más alumnos**, o para la versión de 30–40, usá un
-**router/AP 2.4 GHz** dedicado (USD 25–60) y la notebook como servidor. La
-aplicación es la misma; solo cambia la red.
-
-### Opción B: Wi-Fi del lugar (si cumple los requisitos)
-
-Si te conectás al Wi-Fi del aula/edificio en vez del hotspot AULA, el código es
-el mismo; cambian cinco cosas:
-
-| Qué | Cómo |
-|---|---|
-| IP del QR | `ipconfig` → IP de la notebook en esa red; `--ip <IP-LUGAR>` |
-| SSID en la UI | `--ssid "WIFI-LUGAR"` |
-| Firmware | `WIFI_SSID`, `WIFI_PASS` y `SERVIDOR_IP` en las 3 anclas; reflashear |
-| Firewall | TCP 8080 y UDP 5005 en la notebook |
-| QR | regenerarlo; debe apuntar a la IP del lugar, no a Funnel |
-
-Requisitos:
-
-- **2.4 GHz** para el mismo SSID. Si el lugar tiene dos SSID (por ejemplo
-  `AULA-2.4` y `AULA-5`), usá el de 2.4 GHz para alumnos y anclas. Si el teléfono
-  se asocia en 5 GHz y las anclas en 2.4, las anclas no ven su tráfico. Desactivá
-  band steering o usá un SSID 2.4-only.
-- **Sin aislamiento de clientes**: el teléfono y las anclas tienen que llegar a
-  la notebook.
-- **WPA2-PSK**; el sketch no implementa WPA2-Enterprise (eduroam) ni portal
-  cautivo. Si el lugar usa eduroam, usá AULA/router o agregá soporte 802.1X.
-- **Misma LAN/L2**: ARP debe resolver la MAC del teléfono (sin VLAN/guest).
-- **IP estable** para la notebook; si cambia, cambia el QR y `SERVIDOR_IP`.
-
-Prueba rápida: notebook al Wi-Fi del lugar → `ipconfig`; teléfono al mismo SSID →
-`ping <IP>` y abrí `http://<IP>:8080/salud`; un C3 al mismo SSID → el servidor
-recibe UDP; `arp -a <IP-del-teléfono>` devuelve la MAC. Si el teléfono está en
-5 GHz o el AP aísla clientes, usá AULA o un router propio.
-
-Con el Wi-Fi del lugar, el comando queda:
-
-```powershell
-python sim\servidor.py --real --ip <IP-LUGAR> --ssid "WIFI-LUGAR" --clave demo
-```
-
-Para esta PC en particular: `--ip 192.168.1.3 --ssid "Personal-288"`, y las anclas con
-`SERVIDOR_IP "192.168.1.3"`.
-
-y las 3 anclas se reflashean con `SERVIDOR_IP "<IP-LUGAR>"`. Tailscale Funnel
-sigue siendo solo para el panel del docente.
+El QR debe apuntar a la **IP local del servidor**. No pongas un túnel o proxy en
+el QR: el servidor perdería la MAC del teléfono y no podría verificar presencia.
+Para ver el panel desde afuera, usá una VPN o un túnel con autenticación.
 
 ---
 
-## Inicio rápido (simulación, sin hardware)
+## Requisitos
 
-Requisitos: Python 3.10+ y, para el QR, `qrcode` + Pillow.
+- Python 3.10 o superior.
+- `qrcode` y Pillow para generar el QR.
+- 3 placas ESP32-C3 SuperMini y cables USB de datos.
+- Un AP o router Wi-Fi de **2.4 GHz**, sin aislamiento de clientes.
+- Arduino IDE para cargar el firmware de las anclas.
+- Una notebook o PC como servidor, con IP fija o reservada.
+
+### Instalar Python y dependencias
+
+En Windows, con `winget`:
+
+```cmd
+winget install -e --id Python.Python.3.12
+```
+
+Cerrá y volvé a abrir CMD, y después:
+
+```cmd
+py -m pip install "qrcode[pil]"
+```
+
+Si no tenés `winget`, instalá Python desde <https://www.python.org/downloads/>
+y marcá **Add Python to PATH** durante la instalación.
+
+Verificación rápida:
+
+```cmd
+py --version
+py -c "import qrcode, PIL; print(qrcode.__version__, PIL.__version__)"
+```
+
+---
+
+## Puesta en marcha
+
+### 1. Lista de nombres
+
+Editá `sim/estudiantes.txt`, un nombre por línea. Las líneas que empiezan con
+`#` se ignoran.
+
+> Antes de publicar el repositorio, reemplazá la lista por nombres ficticios. No
+> subas nombres reales, MACs, IPs, SSID, claves, capturas ni QR de una sesión real.
+
+### 2. Simulación, sin hardware
+
+La simulación es el modo por defecto. El servidor genera RSSI sintético para las
+tres anclas y permite probar toda la aplicación.
 
 ```powershell
-cd C:\Users\danie\Desktop\Daniel\Projects\Comunicacion
+cd <RUTA-DEL-PROYECTO>
 python sim\presencia.py
-python sim\servidor.py --ip 192.168.1.3 --ssid "Personal-288" --clave demo
+python sim\servidor.py --ip <IP-DEL-SERVIDOR> --ssid "<SSID>" --clave <CLAVE>
 ```
 
-La PC está en **Ethernet 192.168.1.3**. El teléfono y las 3 anclas tienen que
-estar en el **Wi-Fi 2.4 GHz** de la casa (SSID `Personal-288`, o el nombre real de tu
-red). Si tu IP o SSID son otros, cambialos en `--ip`, `--ssid` y en el firmware.
-El servidor imprime el panel, la página del alumno y el QR:
-
-```
-Panel docente : http://192.168.1.3:8080/?clave=demo
-Página alumno : http://192.168.1.3:8080/a?t=...
-QR            : http://192.168.1.3:8080/qr.png
-Anclas UDP    : 0.0.0.0:5005
-Modo          : SIMULACIÓN
-```
-
-Abrí el panel, escaneá el QR con el teléfono (Wi-Fi **Personal-288**) y elegí un nombre.
-El simulador genera RSSI para las 3 anclas; el servidor aplica los umbrales y
-clasifica. La barra **Simulación** al pie del panel mueve al alumno virtual: elegí
-el nombre y tocá **aula / borde / fuera**:
+El panel permite mover al alumno virtual con **aula**, **borde** y **fuera**:
 
 - **aula** → las 3 anclas detectan → `VERIFICANDO` → `DENTRO`.
-- **borde** → solo 1 ancla detecta (puerta/pasillo) → `DUDOSO`.
+- **borde** → 1 ancla detecta → `DUDOSO`.
 - **fuera** → ninguna detecta → `FUERA`.
 
-### Interfaz actual
+La simulación sirve para validar la interfaz y el flujo, no la precisión del RF.
 
-- **Panel docente** pensado para proyectar: contador de dentro, barra con un
-  segmento por banco, tarjetas de pendientes con progreso y anclas que detectan,
-  muro de ya registrados y QR grande (imagen real de `/qr.png`, ampliable con
-  clic o con **Ampliar QR**).
-- En **simulación** el panel muestra una franja ámbar y no se usan las anclas. En
-  **real**, si todavía no llegaron muestras UDP, también avisa. Para la prueba
-  real el servidor va con `--real`; la simulación es el valor por defecto. La
-  ventana de confirmación es 4 s por defecto (3-4 s); podés ajustarla con
-  `--confirmar`.
-- **Página del alumno**: lista buscable, anillo de confirmación con cuenta
-  regresiva, comprobante al confirmar y pantallas de dudoso/fuera/sin señal.
-- La vista de proyección **no muestra MAC, RSSI ni `m/3`**. Para calibrar o
-  diagnosticar, abrí `/api/estado` en la misma sesión del docente: el JSON trae
-  `mac`, `rssi`, `detecta`, `anclas_muestras`, `anclas_ok`, `progreso` y
-  `restante`. También podés usar `arp -a` para la MAC del teléfono.
+### 3. Prueba real con las anclas
 
-La guía completa, con hardware real y Tailscale, está en
-[`docs/05-primera-prueba-pc.md`](docs/05-primera-prueba-pc.md). Para usar una
-notebook con hotspot en la facultad (Internet del celular por USB), seguí
-[`docs/06-notebook-hotspot.md`](docs/06-notebook-hotspot.md). La guía general
-de simulación y ensayos está en [`docs/03-simulacion-guiada.md`](docs/03-simulacion-guiada.md).
+```powershell
+python sim\servidor.py --real --ip <IP-DEL-SERVIDOR> --ssid "<SSID>" --clave <CLAVE> --confirmar 4
+```
+
+- `--real` desactiva el simulador y usa los paquetes UDP de las anclas.
+- `--ip` debe ser la IP local que va en el QR y la misma que usa el firmware.
+- `--confirmar` es la ventana de presencia continua; por defecto son 4 s.
+- Si el panel indica **Modo real sin muestras UDP**, revisá las anclas, la IP y el
+  firewall.
+
+### 4. Abrir el panel
+
+El servidor imprime las direcciones al arrancar:
+
+```text
+Panel docente : http://<IP-DEL-SERVIDOR>:8080/?clave=<CLAVE>
+Página alumno : http://<IP-DEL-SERVIDOR>:8080/a?t=<TOKEN>
+QR            : http://<IP-DEL-SERVIDOR>:8080/qr.png
+Anclas UDP    : 0.0.0.0:5005
+```
+
+El QR es grande y se puede ampliar a pantalla completa haciendo clic sobre él o
+con **Ampliar QR**. “Nueva sesión” invalida el QR anterior.
 
 ---
 
-## Contenido
+## Configuración de las anclas
 
-| Archivo | Qué contiene |
-|---|---|
-| [`docs/01-arquitectura.md`](docs/01-arquitectura.md) | Arquitectura, radio, identidad, umbrales, red AULA, anti-fraude, privacidad, BOM y checklist. |
-| [`docs/02-plan-de-proyecto.md`](docs/02-plan-de-proyecto.md) | Plan de 5 semanas, hitos, experimentos, métricas, riesgos y presupuesto. |
-| [`docs/03-simulacion-guiada.md`](docs/03-simulacion-guiada.md) | Guía de simulación, prueba real con ESP32-C3, Tailscale y ensayo general. |
-| [`docs/04-cambios-en-el-informe.md`](docs/04-cambios-en-el-informe.md) | Qué cambiar del TFI original y cómo justificarlo ante la cátedra. |
-| [`docs/05-primera-prueba-pc.md`](docs/05-primera-prueba-pc.md) | Runbook: Arduino IDE, 3 ESP32-C3, red actual/Ethernet 192.168.1.3, servidor y Tailscale Funnel. |
-| [`docs/06-notebook-hotspot.md`](docs/06-notebook-hotspot.md) | Traslado a la facultad: notebook + tethering USB del celular + hotspot 2.4 GHz. |
-| [GUIA - Configuracion de IP de las anclas ESP32-C3.docx](<GUIA - Configuracion de IP de las anclas ESP32-C3.docx>) | Guía de red, IP fija, firmware, puertos y puesta en marcha (v1.2, 01/12/2026). |
-| [`sim/servidor.py`](sim/servidor.py) | Servidor + panel + página del alumno + simulador de anclas. |
-| [`sim/presencia.py`](sim/presencia.py) | Detección por umbral, votación de anclas y autotest. |
-| [`sim/estudiantes.txt`](sim/estudiantes.txt) | Lista de nombres editable. |
-| [`firmware/sniffer_c3/`](firmware/sniffer_c3/) | Sketch Arduino de un ancla ESP32-C3 (descubrir MAC / enviar RSSI por UDP). |
+El firmware está en `firmware/sniffer_c3/`. Las tres placas usan el mismo sketch;
+solo cambia `ANCLA_ID`.
 
-El documento original (`TFI - TRILATERACION DE POSICIONES POR RSSI.docx`) queda
-como versión 1 y fuente de la física, las fórmulas y la calibración.
+```cpp
+#define WIFI_SSID        "<SSID>"
+#define WIFI_PASS        "<CLAVE-WIFI>"
+#define SERVIDOR_IP      "<IP-DEL-SERVIDOR>"
+#define SERVIDOR_PUERTO  5005
+#define ANCLA_ID         1
+#define MODO_DESCUBRIR   2
+```
+
+- `WIFI_SSID` y `WIFI_PASS`: la red de 2.4 GHz del aula.
+- `SERVIDOR_IP`: la IP fija de la notebook.
+- `ANCLA_ID`: 1, 2 y 3, distinto en cada placa.
+- `MODO_DESCUBRIR 2`: mide todas las MAC vistas.
+
+Cargá el sketch en la primera placa con `ANCLA_ID 1`, después cambiá a 2 y 3.
+Todas deben quedar en la misma red y en el mismo canal.
+
+### Firewall
+
+Si usás Windows, habilitá:
+
+- TCP **8080** para el panel y la página del alumno.
+- UDP **5005** para las muestras de las anclas.
 
 ---
 
@@ -185,37 +177,121 @@ como versión 1 y fuente de la física, las fórmulas y la calibración.
 Cada 0,75 s, por alumno:
 
 1. Se toma la mediana de las últimas 9 muestras de RSSI de cada ancla.
-2. Cada ancla compara su mediana con su umbral (`T1`, `T2`, `T3`): detecta o no.
+2. Cada ancla compara su mediana con su umbral (`T1`, `T2`, `T3`).
 3. Se cuentan las anclas que detectan (`k`).
 4. Si las 3 anclas tienen muestras recientes:
    - `k = 0` → `FUERA`
    - `k = 1` → `DUDOSO`
-   - `k ≥ 2` → `VERIFICANDO` y, tras la ventana de confirmación (`--confirmar`;
-     4 s por defecto, 3-4 s), `DENTRO`
-5. Si falta alguna ancla con muestras → `DUDOSO` (no se arriesga un “dentro”).
+   - `k ≥ 2` → `VERIFICANDO` y, tras la ventana de confirmación, `DENTRO`
+5. Si falta un ancla con muestras → `DUDOSO`.
 6. Si no hay muestras → `SIN_SEÑAL`.
+
+Los umbrales por defecto son **-70 dBm** y la confirmación es de **4 s**. Se
+pueden ajustar en `sim/servidor.py` y con `--confirmar`.
+
+Bajar el umbral hace el sistema más sensible, pero también aumenta el riesgo de
+detectar teléfonos que están fuera del aula. Calibrá con el aula y los teléfonos
+reales.
 
 Al confirmar `DENTRO`, la asistencia **se congela**: si el alumno cierra la
 página o apaga el teléfono después, no se pierde. No es un tracker continuo.
 
 ---
 
-## Estado
+## Interfaz
 
-- [x] Arquitectura de presencia (sin trilateración) y simulación end-to-end.
-- [x] Panel en vivo, QR, página del alumno y reglas de un nombre/dispositivo.
-- [x] Firmware de prueba de un ancla (descubrir MAC / enviar RSSI).
-- [ ] Semana 1: verificar en el aula que el C3 ve las tramas y a qué tasa (go/no-go).
-- [ ] Calibrar los 3 umbrales con el aula y los teléfonos reales.
-- [ ] Lista de MACs dinámica por UDP (hoy el sketch de prueba usa una MAC fija).
-- [ ] Ensayo con 5–6 alumnos y métricas de presencia.
-- [ ] Versión 30–40 alumnos con router/AP.
+- **Panel docente:** contador de alumnos dentro, barra de bancos, pendientes con
+  progreso y anclas que detectan, muro de ya registrados y QR grande y ampliable.
+- **Página del alumno:** lista de nombres buscable, anillo de confirmación con
+  cuenta regresiva, comprobante al confirmar y estados de dudoso, fuera y sin
+  señal.
+- **Diagnóstico:** la vista de proyección no muestra MAC, RSSI ni `m/3`. Para
+  calibrar, abrí `/api/estado` en la misma sesión del docente; el JSON incluye
+  `mac`, `rssi`, `detecta`, `anclas_muestras`, `anclas_ok`, `progreso` y
+  `restante`. También podés usar `arp -a` para la MAC del teléfono.
+
+---
+
+## API
+
+| Método | Ruta | Quién | Función |
+|---|---|---|---|
+| GET | `/` | Docente | Panel protegido con clave |
+| GET | `/a?t=<token>` | Alumno | Página de asistencia |
+| GET | `/qr.png` | Docente | QR de la sesión |
+| GET | `/eventos` | Docente | Actualizaciones SSE |
+| GET | `/api/estado?device=` | Alumno | Estado de su registro |
+| GET | `/api/estado` | Docente | Snapshot completo |
+| POST | `/api/asistencia` | Alumno | Registrar nombre y dispositivo |
+| POST | `/api/latido?device=` | Alumno | Latido para generar tráfico |
+| POST | `/api/mover` | Docente | Mover alumno virtual (solo simulación) |
+| POST | `/api/nueva-sesion` | Docente | Nuevo token y QR |
+| GET | `/salud` | Público | Health check |
+
+Las rutas del docente requieren la cookie de la clave. La página del alumno
+requiere el token de la sesión.
+
+---
+
+## Estructura
+
+```text
+sim/
+  servidor.py        # servidor, panel, página del alumno y simulador
+  presencia.py       # lógica de umbrales, votación y autotest
+  estudiantes.txt    # lista de nombres de ejemplo
+firmware/
+  sniffer_c3/        # sketch de un ancla ESP32-C3
+```
+
+---
+
+## Escalabilidad
+
+Para pruebas pequeñas alcanza con el hotspot de la notebook, pero contá los
+clientes: las 3 anclas también se conectan. El hotspot de Windows suele aceptar
+alrededor de 8 clientes.
+
+Para aulas grandes o para decenas de alumnos, usá un AP/router de 2.4 GHz
+dedicado y dejá la notebook como servidor. La aplicación es la misma; cambian la
+red, la IP del QR y el firmware.
+
+---
 
 ## Seguridad y privacidad
 
-- El panel se protege con `--clave`; no lo expongas sin clave con Funnel.
+- Protegé el panel con `--clave` y no lo expongas sin autenticación.
 - El QR vale para la sesión; “Nueva sesión” invalida el anterior.
-- Solo se usan MAC, RSSI y nombre; no se captura el contenido de las tramas.
+- Solo se usan nombre, MAC y RSSI. No se captura el contenido de las tramas.
 - Avisá a los alumnos, guardá lo mínimo y borrá los datos al terminar.
 - El sistema es una **ayuda** al registro: no impide criptográficamente que un
-  compañero preste el teléfono. La arquitectura discute esa limitación.
+  compañero preste el teléfono.
+- No publiques listas de nombres reales, IPs, SSID, claves, MACs, logs ni capturas
+  con datos de una sesión real.
+
+---
+
+## Problemas frecuentes
+
+| Síntoma | Causa probable | Solución |
+|---|---|---|
+| El panel dice “Simulación” y valida sin anclas | Se inició sin `--real` | Iniciar con `--real` |
+| No llegan muestras UDP | IP del servidor, firewall o red distinta | Revisar `SERVIDOR_IP`, UDP 5005 y 2.4 GHz |
+| El teléfono queda `SIN_SEÑAL` o `FUERA` | 5 GHz, aislamiento de clientes, pantalla apagada o MAC no resuelta | Usar 2.4 GHz, desactivar aislamiento, mantener la página abierta |
+| Solo detectan 2 de 3 anclas | Umbral alto o ancla mal ubicada | Bajar el umbral o reubicar la ancla |
+| El QR vence | Se inició una nueva sesión | Usar el QR nuevo |
+| No se genera el QR | Falta `qrcode` o Pillow | `py -m pip install "qrcode[pil]"` |
+| El panel no se actualiza | SSE bloqueado o servidor sin datos | Revisar `/salud` y `/api/estado` |
+
+---
+
+## Roadmap
+
+- [x] Simulación end-to-end y panel en vivo.
+- [x] QR, página del alumno y reglas de un nombre/dispositivo.
+- [x] Firmware de prueba de un ancla.
+- [ ] Validar en un aula real que las anclas ven las tramas y a qué tasa.
+- [ ] Calibrar los umbrales con el aula y los teléfonos reales.
+- [ ] Lista de MACs dinámica por UDP.
+- [ ] Ensayo con varios alumnos y métricas de presencia.
+- [ ] Versión para aulas grandes con AP dedicado.
